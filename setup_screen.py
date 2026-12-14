@@ -862,7 +862,7 @@ class AttackEditor:
         text(surface, "Hit distances", (fx, 236), 18)
         text(surface, "tiles away from the caster", (fx, 258), 14, DIM)
         text(surface, "Effects", (fx, 485), 18)
-        text(surface, "burn(dmg)  poison(turns, dmg)  stun(t)  confuse(t)  pull(t)  push(t)  silence(t)  haste(t)",
+        text(surface, "burn(dmg)  poison(turns, dmg)  stun(t)  confuse(t)  pull(t)  push(tiles)  silence(t)  haste(t)",
              (fx, 518), 13, DIM)
         text(surface, "abduct  vision(t)  delayed_heal(t, hp)  heal(hp)  swap_hands    (self: or enemy: in front "
              "changes the target)", (fx, 536), 13, DIM)

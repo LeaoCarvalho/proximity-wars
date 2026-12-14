@@ -56,7 +56,7 @@ EFFECTS = {
     "stun": (("turns",), "enemy", ("enemy", "self"), "Stopped"),            # can't move (can attack / cure)
     "confuse": (("turns",), "enemy", ("enemy", "self"), "Confused"),        # moves may go the other way (50%)
     "pull": (("turns",), "enemy", ("enemy",), "Pulled"),                    # moved 1 tile toward the caster
-    "push": (("turns",), "enemy", ("enemy",), "Pushed"),                    # moved 1 tile away from the caster
+    "push": (("tiles",), "enemy", ("enemy",), "Pushed"),                    # moved n tiles away from the caster, at once
     "silence": (("turns",), "enemy", ("enemy", "self"), "Disenchanted"),    # can't cast cards
     "haste": (("turns",), "self", ("self", "enemy"), "Fast"),               # every move is 2 tiles
     "abduct": ((), "enemy", ("enemy", "self"), "Abducted"),                 # teleported next turn
@@ -65,7 +65,7 @@ EFFECTS = {
     "heal": (("amount",), "self", ("self", "enemy"), "Heal"),               # +x HP now
     "swap_hands": ((), "both", ("both",), "Switch"),                        # the players swap hands
 }
-EFFECT_LIMITS = {"turns": (1, 20), "amount": (1, 999)}
+EFFECT_LIMITS = {"turns": (1, 20), "amount": (1, 999), "tiles": (1, MAX_DISTANCE)}
 MAX_EFFECTS = 4
 _EFFECT_RE = re.compile(r"^(?:(self|enemy|both)\s*:\s*)?([a-z_]+)\s*(?:\(([^)]*)\))?$")
 
@@ -125,6 +125,8 @@ def _validate_effects(check, raw, path):
         if not isinstance(e, dict) or e.get("type") not in EFFECTS:
             check.error(p, f"must have a type: {', '.join(EFFECTS)}")
             continue
+        if e["type"] == "push" and "tiles" not in e and "turns" in e:   # push used to last n turns
+            e = {**e, "tiles": e["turns"]}
         params, default_target, targets, _ = EFFECTS[e["type"]]
         target = e.get("target", default_target)
         if target not in targets:
@@ -171,10 +173,10 @@ NEW_CARDS = [
      "tier": "bronze", "effects": [{"type": "burn", "amount": 3}]},
     {"name": "Magic knife", "damage": 20, "tiles": [1], "desc": "Enchanted knife", "tier": "gold"},
     {"name": "Magical punch", "damage": 5, "tiles": [1, 2, 3], "desc": "Knocks the target back", "tier": "silver",
-     "effects": [{"type": "push", "turns": 1}]},
+     "effects": [{"type": "push", "tiles": 1}]},
     {"name": "Magic bolt", "damage": 4, "tiles": [1, 2, 3, 4, 5], "desc": "A magical ethereal bolt", "tier": "bronze"},
     {"name": "Lance", "damage": 15, "tiles": [2], "desc": "Exactly two tiles away, knocks back", "tier": "gold",
-     "effects": [{"type": "push", "turns": 1}]},
+     "effects": [{"type": "push", "tiles": 1}]},
     {"name": "Long spear", "damage": 10, "tiles": [3, 4], "desc": "Three or four tiles away", "tier": "silver"},
     {"name": "Whip", "damage": 8, "tiles": [2, 3], "desc": "Cracks at mid range and confuses", "tier": "silver",
      "effects": [{"type": "confuse", "turns": 3}]},
@@ -209,8 +211,8 @@ NEW_CARDS = [
      "tier": "bronze", "effects": [{"type": "silence", "turns": 2}]},
     {"name": "Confusion spear", "damage": 4, "tiles": [2, 3], "desc": "Confuses the target (3 turns)",
      "tier": "silver", "effects": [{"type": "confuse", "turns": 3}]},
-    {"name": "Get away from me", "damage": 0, "tiles": [1, 2, 3], "desc": "Pushes the target (3 turns)",
-     "tier": "silver", "effects": [{"type": "push", "turns": 3}]},
+    {"name": "Get away from me", "damage": 0, "tiles": [1, 2, 3], "desc": "Pushes the target 3 tiles away",
+     "tier": "silver", "effects": [{"type": "push", "tiles": 3}]},
     {"name": "Regret knife", "damage": 15, "tiles": [1, 2], "desc": "The target heals 16 after 5 turns",
      "tier": "silver", "effects": [{"type": "delayed_heal", "target": "enemy", "turns": 5, "amount": 16}]},
     {"name": "Reinforcements", "damage": 0, "tiles": ALL, "desc": "You heal 10 after 3 turns", "tier": "bronze",

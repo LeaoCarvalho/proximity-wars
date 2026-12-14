@@ -300,6 +300,19 @@ class Match:
                 continue
             who = enemy if target == "enemy" else caster
             p = self.players[who]
+            if kind == "push":   # all at once, stopping at the edge of their side
+                lo, hi = self._region(who)
+                away = 1 if p.pos > self.players[caster].pos else -1
+                new = max(lo, min(hi, p.pos + away * e["tiles"]))
+                moved = abs(new - p.pos)
+                p.pos = new
+                if moved:
+                    mine.append(f"Opponent pushed back {moved} tile{'s' if moved != 1 else ''}.")
+                    theirs.append(f"You are pushed back to tile {new + 1}.")
+                else:
+                    mine.append("Opponent can't be pushed further.")
+                    theirs.append("You are pushed against the edge.")
+                continue
             if kind == "heal":
                 gained = min(self.max_hp, p.hp + e["amount"]) - p.hp
                 p.hp += gained

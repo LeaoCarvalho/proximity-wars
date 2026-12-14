@@ -90,7 +90,8 @@ Cards can have **effects** besides damage. Durations count the affected player's
 | Poisoned | `poison(n, x)` | x damage after n turns |
 | Stopped | `stun(n)` | Can't move for n turns (can still cast and cure) |
 | Confused | `confuse(n)` | For n turns each move has a 50% chance to go the other way |
-| Pulled / Pushed | `pull(n)` / `push(n)` | Moved 1 tile toward / away from the caster at the start of each of n turns |
+| Pulled | `pull(n)` | Moved 1 tile toward the caster at the start of each of n turns |
+| Pushed | `push(n)` | Pushed n tiles away from the caster right away (stops at the edge of their side) |
 | Disenchanted | `silence(n)` | Can't cast cards for n turns |
 | Fast | `haste(n)` | Every move goes 2 tiles (or as far as the region allows) for n turns |
 | Abducted | `abduct` | Teleported to a random tile of their own side at the start of their next turn |
