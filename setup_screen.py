@@ -95,6 +95,7 @@ class SetupScreen:
 
         self.attack_mode = Cycle([(m, ATTACK_MODE_NAMES[m]) for m in ATTACK_MODES], w=330)
         self.hand_size = TextField(w=100)
+        self.max_no_damage = TextField(w=100)
         self.initial_cards = TextField(w=100)
         self.discards_per_pick = TextField(w=100)
         self.choices = TextField(w=100)
@@ -160,6 +161,7 @@ class SetupScreen:
         mode = a["type"]
         if mode == "2-2-1":
             self.hand_size.value = str(a["hand_size"])
+            self.max_no_damage.value = str(a["max_no_damage"])
         elif mode == "roguelike":
             self.initial_cards.value = str(a["initial_cards"])
             self.discards_per_pick.value = str(a["discards_per_pick"])
@@ -207,6 +209,7 @@ class SetupScreen:
         amode = {"type": self.attack_mode.value}
         if amode["type"] == "2-2-1":
             amode["hand_size"] = _num(self.hand_size.value)
+            amode["max_no_damage"] = _num(self.max_no_damage.value)
         elif amode["type"] == "roguelike":
             amode["initial_cards"] = _num(self.initial_cards.value)
             amode["discards_per_pick"] = _num(self.discards_per_pick.value)
@@ -385,6 +388,8 @@ class SetupScreen:
             note("Cards are drawn from the bank: one hand per player and 1 waiting card. Using a card")
             note("swaps it with the waiting card, which the other player may then draw.")
             row("Cards per hand", [self.hand_size], "2 = the 2-2-1 rule")
+            row("Max cards without damage", [self.max_no_damage],
+                "dealt in the whole match (burn / poison count as damage)")
         else:
             note("Start with random cards. Every few used cards you choose a new one from random options.")
             row("Starting cards", [self.initial_cards])

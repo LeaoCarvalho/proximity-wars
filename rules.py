@@ -218,7 +218,7 @@ CURE_DEFAULTS = {
 
 ATTACK_MODE_DEFAULTS = {
     "default": {},
-    "2-2-1": {"hand_size": 2},
+    "2-2-1": {"hand_size": 2, "max_no_damage": 2},
     "roguelike": {"initial_cards": 3, "discards_per_pick": 1, "choices": 3},
 }
 
@@ -473,6 +473,14 @@ def _cure(check, raw):
     return out
 
 
+def deals_damage(attack):
+    """True if the card can hurt the opponent: direct damage, or burn / poison on the enemy."""
+    if attack.get("damage"):
+        return True
+    return any(e["type"] in ("burn", "poison") and e.get("target", EFFECTS[e["type"]][1]) == "enemy"
+               for e in attack.get("effects", []))
+
+
 def _attack_mode(check, raw, attacks):
     if not isinstance(raw, dict):
         check.error("attack_mode", "must be an object")
@@ -491,8 +499,17 @@ def _attack_mode(check, raw, attacks):
     elif mode == "2-2-1":
         hand = check.integer(raw.get("hand_size", d["hand_size"]), "attack_mode.hand_size", 1, MAX_HAND)
         out["hand_size"] = hand
+        limit = check.integer(raw.get("max_no_damage", d["max_no_damage"]), "attack_mode.max_no_damage",
+                              0, 2 * MAX_HAND + 1)
+        out["max_no_damage"] = limit
         if hand and attacks and len(attacks) < 2 * hand + 1:
             check.error("attacks", f"2-2-1 mode with hand size {hand} needs at least {2 * hand + 1} attacks in the bank")
+        elif hand and attacks and limit is not None:
+            need = 2 * hand + 1 - limit
+            have = sum(1 for a in attacks if deals_damage(a))
+            if have < need:
+                check.error("attacks", f"2-2-1 mode deals {2 * hand + 1} cards with at most {limit} that deal no "
+                                       f"damage, so the bank needs at least {need} damaging cards (it has {have})")
     else:
         out["initial_cards"] = check.integer(raw.get("initial_cards", d["initial_cards"]), "attack_mode.initial_cards", 1, MAX_HAND)
         out["discards_per_pick"] = check.integer(

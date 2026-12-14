@@ -10,7 +10,7 @@ import copy
 import random
 from dataclasses import dataclass, field
 
-from rules import BOARD_W, EFFECTS, PLAYER_KEYS, REGION_SIZE, region_tiles
+from rules import BOARD_W, EFFECTS, PLAYER_KEYS, REGION_SIZE, deals_damage, region_tiles
 
 # Statuses that last a number of the affected player's turns and count down at the END of them.
 DURATION = ("stun", "confuse", "silence", "haste", "vision")
@@ -110,13 +110,32 @@ class Match:
                 p.hand = [self._card(c) for c in self.bank]
         elif kind == "2-2-1":
             h = self.mode["hand_size"]
-            drawn = [self._card(c) for c in self.rng.sample(self.bank, 2 * h + 1)]
+            drawn = [self._card(c) for c in self._draw_221(2 * h + 1)]
             self.players[0].hand = drawn[:h]
             self.players[1].hand = drawn[h:2 * h]
             self.wait_card = drawn[2 * h]
         else:
             for p in self.players:
                 p.hand = [self._card(self.rng.choice(self.bank)) for _ in range(self.mode["initial_cards"])]
+
+    def _draw_221(self, count):
+        """`count` different bank cards, at most max_no_damage of them dealing no damage
+        (otherwise a 2-2-1 match, which never gets new cards, might never end)."""
+        limit = self.mode.get("max_no_damage")
+        order = self.rng.sample(self.bank, len(self.bank))
+        if limit is None:
+            return order[:count]
+        drawn, harmless = [], 0
+        for card in order:
+            if not deals_damage(card):
+                if harmless >= limit:
+                    continue
+                harmless += 1
+            drawn.append(card)
+            if len(drawn) == count:
+                break
+        self.rng.shuffle(drawn)   # so the harmless cards are not always dealt first
+        return drawn
 
     def _make_offer(self, p):
         k = self.mode["choices"]
