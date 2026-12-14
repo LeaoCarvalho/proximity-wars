@@ -21,7 +21,11 @@ def send_feedback(http_url, entry, timeout=8):
                                  headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return 200 <= resp.status < 300, "sent"
+            try:
+                stored = json.loads(resp.read().decode("utf-8")).get("stored")
+            except ValueError:
+                stored = None
+            return 200 <= resp.status < 300, "file" if stored == "file" else "sent"
     except urllib.error.HTTPError as exc:
         return False, f"server answered {exc.code}"
     except Exception as exc:
@@ -64,7 +68,8 @@ class FeedbackScreen:
                 except OSError as exc:
                     self.result = (False, f"Could not send or save the feedback: {exc}")
             else:
-                self.result = (True, "Thank you! Your feedback was sent.")
+                self.result = (True, "Thank you! Your feedback was sent." if reason != "file" else
+                               "Thank you! Sent, but the server kept it in a file: its database is not set up.")
 
         threading.Thread(target=work, daemon=True).start()
 

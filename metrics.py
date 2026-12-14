@@ -395,11 +395,11 @@ class MetricsStore:
                 self.db.execute(
                     f"INSERT INTO {FEEDBACK_TABLE} ({', '.join(FEEDBACK_COLUMNS)}) VALUES (?, ?, ?, ?, ?, ?)",
                     [record[c] for c in FEEDBACK_COLUMNS])
-                return record
+                return {**record, "stored": "database"}
             except DatabaseError as exc:
                 print("Could not save feedback in the database, keeping it in a file:", exc, file=sys.stderr)
         self._append("feedback.jsonl", record)
-        return record
+        return {**record, "stored": "file"}
 
     def matches(self, limit=None, log=True):
         """Oldest first, the latest `limit` ones. log=False leaves the action logs out."""

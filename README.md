@@ -246,7 +246,9 @@ The tables are in [`schema.sql`](schema.sql). Players are numbered 1 and 2 in th
 
 1. Copy `.env.example` to `.env` next to `server.py` and fill in `TURSO_DATABASE_URL` (the `libsql://...turso.io` URL from the Turso dashboard) and `TURSO_AUTH_TOKEN` (a read & write token). `.env` is in `.gitignore`, so the token is never committed.
 2. Create the tables once: `python db.py create` (or paste `schema.sql` into the Turso SQL console). Run it again after updating the game: it adds new tables and columns (filling the new columns in for older matches) and leaves your data alone.
-3. On Render, add the same two variables under the service's Environment settings; they take priority over a `.env` file.
+3. On Render, either add the same variables under the service's Environment settings (they take priority over a `.env` file), or add a Secret File named `.env` (read from `/etc/secrets/.env`).
+
+When the server starts, its log says which settings file it read and where metrics and feedback are saved ("Metrics and feedback are saved in: Database(...)" or "local files ... (TURSO_DATABASE_URL is not set)"). `GET /health` shows the same as `metrics_storage`, and after sending feedback the game says so if the server could only keep it in a file.
 
 `GET /metrics`, `/metrics/matches` and `/metrics/feedback` (and `python metrics.py`) then read from the database. `GET /attacks` lists every different attack played, with how many matches used it.
 

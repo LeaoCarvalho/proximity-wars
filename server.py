@@ -37,7 +37,7 @@ MODES = ("pvp", "bot", "bot_vs_bot")
 CODE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ"   # no I / O, easy to read out loud
 BOT = "bot"
 SPECTATOR = "spectator"
-load_env()   # .env next to this file (the host's environment variables win)
+ENV_FILE = load_env()   # .env next to this file or in Render's /etc/secrets (environment variables win)
 METRICS_TOKEN = os.environ.get("METRICS_TOKEN")
 # Only clients that send this key (dev mode) may use attacks that are not built in or stored
 # in the database. Not set: any valid attack is allowed.
@@ -45,6 +45,8 @@ DEV_KEY = os.environ.get("DEV_KEY", "").strip() or None
 BUILTIN_ATTACKS = builtin_attack_ids()
 
 store = MetricsStore()
+print(f"Settings file: {ENV_FILE or 'none (using environment variables only)'}")
+print(f"Metrics and feedback are saved in: {store.db or 'local files in ' + store.dir + ' (TURSO_DATABASE_URL is not set)'}")
 if DEV_KEY is None:
     print("DEV_KEY is not set: any client may create new attacks.")
 
@@ -303,6 +305,7 @@ async def health():
         "waiting_for_player": sum(1 for r in rooms if r.waiting),
         "waiting_public": sum(1 for r in rooms if r.waiting and not r.private),
         "clients": len(lobby.where),
+        "metrics_storage": "database" if store.db else "files (TURSO_DATABASE_URL is not set)",
     })
 
 
@@ -367,7 +370,7 @@ async def post_feedback(request: Request):
     if not isinstance(body, dict) or not str(body.get("text", "")).strip():
         raise HTTPException(status_code=400, detail="The feedback text is empty.")
     record = await asyncio.to_thread(store.save_feedback, body)   # the database call blocks
-    return JSONResponse({"ok": True, "id": record["id"]})
+    return JSONResponse({"ok": True, "id": record["id"], "stored": record.get("stored", "file")})
 
 
 @app.websocket("/ws")

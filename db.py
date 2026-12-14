@@ -28,15 +28,22 @@ class DatabaseError(Exception):
 # ----------------------------------------------------------------------
 # .env
 # ----------------------------------------------------------------------
+ENV_FILES = (os.path.join(HERE, ".env"), "/etc/secrets/.env")   # the project folder, Render's secret files
+
+
 def load_env(path=None):
-    """Read KEY=VALUE lines into os.environ. Variables that are already set win,
-    so the host's settings (e.g. Render's dashboard) override the file."""
-    path = path or os.path.join(HERE, ".env")
-    try:
-        with open(path, encoding="utf-8") as f:
-            lines = f.readlines()
-    except OSError:
-        return False
+    """Read KEY=VALUE lines into os.environ from `path`, or from the first of ENV_FILES that
+    exists. Variables that are already set win, so the host's environment variables override
+    the file. Returns the file that was read, or None."""
+    for candidate in ([path] if path else ENV_FILES):
+        try:
+            with open(candidate, encoding="utf-8-sig") as f:   # -sig: ignore a BOM some editors add
+                lines = f.readlines()
+            break
+        except OSError:
+            continue
+    else:
+        return None
     for line in lines:
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
@@ -50,7 +57,7 @@ def load_env(path=None):
             value = value[1:-1]
         if key and key not in os.environ:
             os.environ[key] = value
-    return True
+    return candidate
 
 
 # ----------------------------------------------------------------------
