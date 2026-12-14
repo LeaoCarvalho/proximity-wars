@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS Attack (
   description TEXT(80),
   tier TEXT(8),                        -- bronze | silver | gold
   art TEXT(80),                        -- file in assets/art, or NULL
+  effects TEXT,                        -- JSON list of effects (burn, poison, stun...), NULL if none
   first_seen_at TEXT(32)               -- UTC end time of the first match that used it
 );
 

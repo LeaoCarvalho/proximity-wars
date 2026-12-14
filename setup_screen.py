@@ -9,7 +9,8 @@ import pygame
 import rules
 from rules import (
     ATTACK_MODE_DEFAULTS, ATTACK_MODE_NAMES, ATTACK_MODES, CURE_DEFAULTS, CURE_MODE_NAMES,
-    CARD_TIERS, CURE_MODES, ConfigError, DEFAULT_TIER, MAX_DISTANCE, config_to_json, validate_attacks, validate_config,
+    CARD_TIERS, CURE_MODES, ConfigError, DEFAULT_TIER, MAX_DISTANCE, config_to_json, effects_to_text,
+    validate_attacks, validate_config,
 )
 from ui import (
     ACCENT, BAD, BG, BORDER, Button, Cycle, DIM, GOOD, HEIGHT, MUTED, PANEL, PANEL_HI, TEXT,
@@ -107,6 +108,7 @@ class SetupScreen:
                                lambda: app.set_screen(AttackEditor(app, self)))
         self.btn_classic = Button("Classic 4", self._use_classic)
         self.btn_sample = Button("Sample bank (15)", self._use_sample)
+        self.btn_new = Button("All 30 cards", self._use_new)
 
         self.path = TextField("match.json", w=150, placeholder="file.json")
         self.bottom_buttons = [
@@ -234,6 +236,12 @@ class SetupScreen:
     def _use_classic(self):
         self.attacks = copy.deepcopy(rules.CLASSIC_ATTACKS)
         self.msg.info("Loaded the 4 classic attacks.")
+
+    def _use_new(self):
+        self.attacks = validate_attacks(rules.NEW_CARDS)
+        note = "" if self.attack_mode.value != "default" else \
+            " Use the 2-2-1 or Roguelike attack mode: Default allows at most 9 attacks."
+        self.msg.info("Loaded all 30 cards (with effects)." + note)
 
     def _use_sample(self):
         self.attacks = copy.deepcopy(rules.SAMPLE_BANK)
@@ -382,7 +390,7 @@ class SetupScreen:
             row("Starting cards", [self.initial_cards])
             row("Used cards per new pick", [self.discards_per_pick])
             row("Options to choose from", [self.choices])
-        row("Attack list / bank", [self.btn_edit, self.btn_classic, self.btn_sample])
+        row("Attack list / bank", [self.btn_edit, self.btn_classic, self.btn_sample, self.btn_new])
         names = ", ".join(a["name"] for a in self.attacks) or "(empty)"
         note(fit_text(f"{len(self.attacks)} attack(s): {names}", 16, WIDTH - 100), TEXT)
         return R
@@ -502,6 +510,8 @@ class AttackEditor:
         self.damage = TextField(w=100, max_len=4).place(fx + 130, 136)
         self.tier = Cycle([(t, t.capitalize()) for t in CARD_TIERS], w=150).place(fx + 300, 136)
         self.desc = TextField(w=300, max_len=80).place(fx + 130, 182)
+        self.effects = TextField(w=470, max_len=200, placeholder="none (e.g. burn(3); self: haste(2))",
+                                 size=16).place(fx + 130, 478)
         self.tiles = TilePicker(range(1, MAX_DISTANCE + 1), box=48).place(fx + 130, 250)
         quick = [("All", lambda d: True), ("None", lambda d: False),
                  ("Even", lambda d: d % 2 == 0), ("Odd", lambda d: d % 2 == 1),
@@ -556,9 +566,11 @@ class AttackEditor:
     @staticmethod
     def _item(a):
         if a is None:
-            return {"name": "New attack", "damage": "5", "tiles": {1}, "desc": "", "tier": DEFAULT_TIER, "art": ""}
+            return {"name": "New attack", "damage": "5", "tiles": {1}, "desc": "", "tier": DEFAULT_TIER, "art": "",
+                    "effects": ""}
         return {"name": a["name"], "damage": str(a["damage"]), "tiles": set(a["tiles"]), "desc": a.get("desc", ""),
-                "tier": a.get("tier", DEFAULT_TIER), "art": a.get("art", "")}
+                "tier": a.get("tier", DEFAULT_TIER), "art": a.get("art", ""),
+                "effects": effects_to_text(a.get("effects"))}
 
     def _select(self, i):
         self._store()
@@ -567,6 +579,7 @@ class AttackEditor:
         self.name.value = item["name"]
         self.damage.value = item["damage"]
         self.desc.value = item["desc"]
+        self.effects.value = item["effects"]
         self.tier.set(item["tier"])
         self.tiles.selected = item["tiles"]  # shared set: edits apply directly
         if self.selected < self.scroll:
@@ -581,6 +594,7 @@ class AttackEditor:
         item["name"] = self.name.value
         item["damage"] = self.damage.value
         item["desc"] = self.desc.value
+        item["effects"] = self.effects.value
         item["tier"] = self.tier.value
         item["tiles"] = self.tiles.selected
 
@@ -594,6 +608,8 @@ class AttackEditor:
         for it in self.items:
             a = {"name": it["name"], "damage": _num(it["damage"]), "tiles": sorted(it["tiles"]),
                  "desc": it["desc"], "tier": it["tier"]}
+            if it["effects"].strip():
+                a["effects"] = it["effects"]
             if it["art"]:
                 a["art"] = it["art"]
             out.append(a)
@@ -775,7 +791,8 @@ class AttackEditor:
             max_scroll = max(0, len(self.items) - self.LIST_ROWS)
             self.scroll = min(max_scroll, max(0, self.scroll - event.y))
             return
-        fields = [self.name, self.damage, self.tier, self.desc, self.tiles, *self.quick] if self.dev else []
+        fields = [self.name, self.damage, self.tier, self.desc, self.effects, self.tiles, *self.quick] \
+            if self.dev else []
         for w in [*fields, *self.list_buttons, *self.bottom]:
             if w.handle(event):
                 self._store()
@@ -839,7 +856,13 @@ class AttackEditor:
         text(surface, "Description", (fx, 189), 18)
         text(surface, "Hit distances", (fx, 236), 18)
         text(surface, "tiles away from the caster", (fx, 258), 14, DIM)
-        for w in [self.name, self.damage, self.tier, self.desc, self.tiles, *(self.quick if self.dev else [])]:
+        text(surface, "Effects", (fx, 485), 18)
+        text(surface, "burn(dmg)  poison(turns, dmg)  stun(t)  confuse(t)  pull(t)  push(t)  silence(t)  haste(t)",
+             (fx, 518), 13, DIM)
+        text(surface, "abduct  vision(t)  delayed_heal(t, hp)  heal(hp)  swap_hands    (self: or enemy: in front "
+             "changes the target)", (fx, 536), 13, DIM)
+        for w in [self.name, self.damage, self.tier, self.desc, self.effects, self.tiles,
+                  *(self.quick if self.dev else [])]:
             w.draw(surface)
         if not self.dev:
             text(surface, "Read-only: start the game with --dev to create or edit attacks.", (fx + 130, 312), 15, WARN)

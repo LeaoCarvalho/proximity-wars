@@ -9,6 +9,7 @@ tiles 1-5 and Player 2 owns tiles 6-10. The engine converts to 0-based.
 
 import copy
 import json
+import re
 
 BOARD_W = 10
 REGION_SIZE = BOARD_W // 2
@@ -45,6 +46,102 @@ MAX_ATTACKS = 60
 CARD_TIERS = ("bronze", "silver", "gold")
 DEFAULT_TIER = "bronze"
 
+# ----------------------------------------------------------------------
+# Card effects (statuses). Durations count the affected player's own turns.
+# ----------------------------------------------------------------------
+# type: (parameters, default target, allowed targets, label)
+EFFECTS = {
+    "burn": (("amount",), "enemy", ("enemy", "self"), "Burning"),           # x dmg each turn, then x-1...
+    "poison": (("turns", "amount"), "enemy", ("enemy", "self"), "Poisoned"),  # x dmg after n turns
+    "stun": (("turns",), "enemy", ("enemy", "self"), "Stopped"),            # can't move (can attack / cure)
+    "confuse": (("turns",), "enemy", ("enemy", "self"), "Confused"),        # moves may go the other way (50%)
+    "pull": (("turns",), "enemy", ("enemy",), "Pulled"),                    # moved 1 tile toward the caster
+    "push": (("turns",), "enemy", ("enemy",), "Pushed"),                    # moved 1 tile away from the caster
+    "silence": (("turns",), "enemy", ("enemy", "self"), "Disenchanted"),    # can't cast cards
+    "haste": (("turns",), "self", ("self", "enemy"), "Fast"),               # every move is 2 tiles
+    "abduct": ((), "enemy", ("enemy", "self"), "Abducted"),                 # teleported next turn
+    "vision": (("turns",), "self", ("self",), "Vision"),                    # sees the opponent
+    "delayed_heal": (("turns", "amount"), "self", ("self", "enemy"), "Healing"),  # +x HP after n turns
+    "heal": (("amount",), "self", ("self", "enemy"), "Heal"),               # +x HP now
+    "swap_hands": ((), "both", ("both",), "Switch"),                        # the players swap hands
+}
+EFFECT_LIMITS = {"turns": (1, 20), "amount": (1, 999)}
+MAX_EFFECTS = 4
+_EFFECT_RE = re.compile(r"^(?:(self|enemy|both)\s*:\s*)?([a-z_]+)\s*(?:\(([^)]*)\))?$")
+
+
+def effects_to_text(effects):
+    """[{"type": "poison", "turns": 6, "amount": 25}] -> "poison(6, 25)" (the editor's syntax)."""
+    parts = []
+    for e in effects or []:
+        params, default_target = EFFECTS[e["type"]][:2]
+        args = ", ".join(str(e[p]) for p in params)
+        prefix = "" if e.get("target", default_target) == default_target else e["target"] + ": "
+        parts.append(f"{prefix}{e['type']}({args})" if params else f"{prefix}{e['type']}")
+    return "; ".join(parts)
+
+
+def parse_effects_text(s):
+    """The editor's syntax back to a list of raw effects (validated later). Raises ValueError."""
+    out = []
+    for part in [p.strip() for p in s.replace("\n", ";").split(";")]:
+        if not part:
+            continue
+        m = _EFFECT_RE.match(part.lower())
+        if not m:
+            raise ValueError(f"cannot read {part!r} (write e.g. burn(3); self: haste(2))")
+        target, kind, args = m.groups()
+        if kind not in EFFECTS:
+            raise ValueError(f"unknown effect {kind!r} (use {', '.join(EFFECTS)})")
+        params = EFFECTS[kind][0]
+        values = [a.strip() for a in args.split(",")] if args and args.strip() else []
+        if len(values) != len(params):
+            want = f"{kind}({', '.join(params)})" if params else kind
+            raise ValueError(f"{kind} needs {len(params)} number(s): {want}")
+        effect = {"type": kind, **dict(zip(params, values))}
+        if target:
+            effect["target"] = target
+        out.append(effect)
+    return out
+
+
+def _validate_effects(check, raw, path):
+    if raw in (None, "", []):
+        return []
+    if isinstance(raw, str):
+        try:
+            raw = parse_effects_text(raw)
+        except ValueError as exc:
+            check.error(path, str(exc))
+            return []
+    if not isinstance(raw, list):
+        check.error(path, "must be a list of effects")
+        return []
+    if len(raw) > MAX_EFFECTS:
+        check.error(path, f"at most {MAX_EFFECTS} effects")
+    out = []
+    for i, e in enumerate(raw[:MAX_EFFECTS]):
+        p = f"{path}[{i}]"
+        if not isinstance(e, dict) or e.get("type") not in EFFECTS:
+            check.error(p, f"must have a type: {', '.join(EFFECTS)}")
+            continue
+        params, default_target, targets, _ = EFFECTS[e["type"]]
+        target = e.get("target", default_target)
+        if target not in targets:
+            check.error(f"{p}.target", f"{e['type']} can target: {', '.join(targets)}")
+            continue
+        effect = {"type": e["type"], "target": target}
+        for name in params:
+            lo, hi = EFFECT_LIMITS[name]
+            value = check.integer(e.get(name), f"{p}.{name}", lo, hi)
+            if value is None:
+                break
+            effect[name] = value
+        else:
+            out.append(effect)
+    return out
+
+
 CLASSIC_ATTACKS = [
     {"name": "Magic knife", "damage": 20, "tiles": [1], "desc": "Enchanted knife", "tier": "gold"},
     {"name": "Magical punch", "damage": 10, "tiles": [1, 2], "desc": "Ethereal big conjured hand", "tier": "silver"},
@@ -64,6 +161,44 @@ SAMPLE_BANK = CLASSIC_ATTACKS + [
     {"name": "Odd storm", "damage": 7, "tiles": [1, 3, 5, 7, 9], "desc": "Only odd distances", "tier": "bronze"},
     {"name": "Ward breaker", "damage": 7, "tiles": [1, 2, 3], "desc": "Short-range burst", "tier": "bronze"},
     {"name": "Shockwave", "damage": 3, "tiles": [1, 2, 3, 4, 5, 6, 7, 8, 9], "desc": "Hits everything", "tier": "bronze"},
+]
+
+# The full card list for the status-effect update (cards 16-30 are new; numbers are first guesses).
+ALL = list(range(1, MAX_DISTANCE + 1))
+NEW_CARDS = [
+    {"name": "Fireball", "damage": 3, "tiles": [1, 2, 3, 4], "desc": "Sets the target on fire (3 turns)",
+     "tier": "bronze", "effects": [{"type": "burn", "amount": 3}]},
+] + [a for a in SAMPLE_BANK if a["name"] != "Fireball"] + [
+    {"name": "Speed", "damage": 0, "tiles": ALL, "desc": "You move 2 tiles per move (3 turns)",
+     "tier": "silver", "effects": [{"type": "haste", "turns": 3}]},
+    {"name": "Cure", "damage": 0, "tiles": ALL, "desc": "Heals you 8 HP", "tier": "silver",
+     "effects": [{"type": "heal", "amount": 8}]},
+    {"name": "Open your eyes", "damage": 0, "tiles": ALL, "desc": "See the opponent next turn", "tier": "bronze",
+     "effects": [{"type": "vision", "turns": 1}]},
+    {"name": "Hellfire", "damage": 0, "tiles": [1, 2, 3], "desc": "Sets the target on fire (5 turns)",
+     "tier": "gold", "effects": [{"type": "burn", "amount": 5}]},
+    {"name": "Abduct", "damage": 0, "tiles": [1, 2, 3, 4, 5], "desc": "Teleports the target next turn",
+     "tier": "bronze", "effects": [{"type": "abduct"}]},
+    {"name": "Poison knife", "damage": 5, "tiles": [1], "desc": "25 damage after 6 turns", "tier": "gold",
+     "effects": [{"type": "poison", "turns": 6, "amount": 25}]},
+    {"name": "Get over here", "damage": 0, "tiles": [3, 4, 5, 6, 7, 8, 9], "desc": "Pulls the target (3 turns)",
+     "tier": "silver", "effects": [{"type": "pull", "turns": 3}]},
+    {"name": "Poison dart", "damage": 1, "tiles": [3, 4, 5, 6], "desc": "9 damage after 3 turns",
+     "tier": "bronze", "effects": [{"type": "poison", "turns": 3, "amount": 9}]},
+    {"name": "Stop!", "damage": 0, "tiles": ALL, "desc": "The target can't move next turn", "tier": "silver",
+     "effects": [{"type": "stun", "turns": 1}]},
+    {"name": "Disenchant", "damage": 0, "tiles": ALL, "desc": "The target can't cast next turn",
+     "tier": "silver", "effects": [{"type": "silence", "turns": 1}]},
+    {"name": "Confusion spear", "damage": 3, "tiles": [2, 3], "desc": "Confuses the target (3 turns)",
+     "tier": "silver", "effects": [{"type": "confuse", "turns": 3}]},
+    {"name": "Get away from me", "damage": 0, "tiles": [1, 2, 3], "desc": "Pushes the target (3 turns)",
+     "tier": "silver", "effects": [{"type": "push", "turns": 3}]},
+    {"name": "Regret knife", "damage": 15, "tiles": [1, 2], "desc": "The target heals 16 after 3 turns",
+     "tier": "gold", "effects": [{"type": "delayed_heal", "target": "enemy", "turns": 3, "amount": 16}]},
+    {"name": "Reinforcements", "damage": 0, "tiles": ALL, "desc": "You heal 5 after 3 turns", "tier": "bronze",
+     "effects": [{"type": "delayed_heal", "turns": 3, "amount": 5}]},
+    {"name": "Switch!", "damage": 0, "tiles": ALL, "desc": "You and the opponent swap hands", "tier": "gold",
+     "effects": [{"type": "swap_hands"}]},
 ]
 
 CURE_DEFAULTS = {
@@ -230,6 +365,9 @@ def _validate_attack(check, raw, path):
         tier = DEFAULT_TIER
     attack = {"name": name.strip()[:40], "damage": damage or 0, "tiles": sorted(tiles), "desc": desc[:80],
               "tier": tier}
+    effects = _validate_effects(check, raw.get("effects"), f"{path}.effects")
+    if effects:   # only present when used, so older attacks keep their fingerprint
+        attack["effects"] = effects
     art = raw.get("art", "")
     if not isinstance(art, str):
         check.error(f"{path}.art", "must be a file name in assets/art")

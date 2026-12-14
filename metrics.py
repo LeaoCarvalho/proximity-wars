@@ -20,7 +20,7 @@ import time
 import uuid
 
 from db import Database, DatabaseError
-from rules import CLASSIC_ATTACKS, SAMPLE_BANK, validate_attacks
+from rules import CLASSIC_ATTACKS, NEW_CARDS, SAMPLE_BANK, validate_attacks
 
 DEFAULT_DIR = os.environ.get("METRICS_DIR") or os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "data")
@@ -32,7 +32,7 @@ ACTION_KINDS = ("move", "heal", "attack", "pick", "rejected", "total")
 ACTION_COLUMNS = ("match_id", "seq", "t", "player", "actor", "action", "direction", "card", "pick_index",
                   "card_name", "p1_hp", "p2_hp", "events", "error")
 ACTIONS_PER_INSERT = 50
-ATTACK_FIELDS = ("name", "damage", "tiles", "desc", "tier", "art")
+ATTACK_FIELDS = ("name", "damage", "tiles", "desc", "tier", "art", "effects")
 DETAILS = ("log",)   # the bulky part of a match record
 
 
@@ -41,12 +41,14 @@ def attack_id(attack):
     canonical = {k: attack.get(k) for k in ATTACK_FIELDS}
     canonical["tiles"] = sorted(canonical["tiles"] or [])
     canonical["art"] = canonical["art"] or None
+    if not canonical["effects"]:
+        del canonical["effects"]   # attacks without effects keep the fingerprint they had before effects existed
     return hashlib.sha1(_json(canonical).encode("utf-8")).hexdigest()[:16]
 
 
 def builtin_attack_ids():
-    """Fingerprints of the attacks that ship with the game (Classic 4 and the sample bank)."""
-    return {attack_id(a) for a in validate_attacks(CLASSIC_ATTACKS + SAMPLE_BANK)}
+    """Fingerprints of the attacks that ship with the game (Classic 4, the sample bank, the 30 new cards)."""
+    return {attack_id(a) for a in validate_attacks(CLASSIC_ATTACKS + SAMPLE_BANK + NEW_CARDS)}
 
 
 def attack_from_row(row):
@@ -59,6 +61,11 @@ def attack_from_row(row):
               "desc": row["description"] or "", "tier": row["tier"]}
     if row.get("art"):
         attack["art"] = row["art"]
+    if row.get("effects"):
+        try:
+            attack["effects"] = json.loads(row["effects"])
+        except ValueError:
+            pass
     return attack
 
 
@@ -348,10 +355,11 @@ class MetricsStore:
                 aid = attack_id(attack)
                 st = stats[slot - 1] if slot <= len(stats) else {}
                 statements.append((
-                    "INSERT OR IGNORE INTO Attack (id, name, damage, tiles, description, tier, art, first_seen_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT OR IGNORE INTO Attack (id, name, damage, tiles, description, tier, art, effects, "
+                    "first_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     [aid, attack["name"], attack["damage"], _json(sorted(attack["tiles"])), attack.get("desc", ""),
-                     attack.get("tier"), attack.get("art") or None, record.get("ended_at")]))
+                     attack.get("tier"), attack.get("art") or None,
+                     _json(attack["effects"]) if attack.get("effects") else None, record.get("ended_at")]))
                 statements.append((
                     "INSERT INTO MatchAttack (match_id, slot, attack_id, uses, is_first, is_last) "
                     "VALUES (?, ?, ?, ?, ?, ?)",
@@ -462,10 +470,11 @@ class MetricsStore:
         new = {aid: a for aid, a in unique.items() if aid not in stored}
         if new and self.db is not None:
             self.db.transaction([
-                ("INSERT OR IGNORE INTO Attack (id, name, damage, tiles, description, tier, art, first_seen_at) "
-                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                ("INSERT OR IGNORE INTO Attack (id, name, damage, tiles, description, tier, art, effects, "
+                 "first_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                  [aid, a["name"], a["damage"], _json(sorted(a["tiles"])), a.get("desc", ""), a.get("tier"),
-                  a.get("art") or None, now_iso()]) for aid, a in new.items()])
+                  a.get("art") or None, _json(a["effects"]) if a.get("effects") else None, now_iso()])
+                for aid, a in new.items()])
         elif new:
             for a in new.values():
                 self._append("attacks.jsonl", {"at": now_iso(), "attack": a})
@@ -613,7 +622,7 @@ def summarize(matches, feedback=()):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["save-builtin-attacks"]:
         store = MetricsStore()
-        added, already = store.save_attacks(validate_attacks(CLASSIC_ATTACKS + SAMPLE_BANK))
+        added, already = store.save_attacks(validate_attacks(CLASSIC_ATTACKS + SAMPLE_BANK + NEW_CARDS))
         print(f"Built-in attacks in {store.db or os.path.abspath(store.dir)}: {added} added, {already} already there.")
         sys.exit(0)
     store = MetricsStore(sys.argv[1] if len(sys.argv) > 1 else None)

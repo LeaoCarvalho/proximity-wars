@@ -8,6 +8,7 @@ wizards can be shown.
 import pygame
 
 import sprites
+from engine import status_text
 from rules import DEFAULT_TIER, MAX_DISTANCE
 from ui import BAD, GOOD, WARN, mouse_pos
 
@@ -548,6 +549,12 @@ class GameScreen:
         left_hp, right_hp = (s["your_hp"], s["opponent_hp"]) if me == 0 else (s["opponent_hp"], s["your_hp"])
         self.draw_health(surface, pygame.Rect(18, 25, 668, 60), left_hp, max_hp, left)
         self.draw_health(surface, pygame.Rect(GW - 18 - 668, 25, 668, 60), right_hp, max_hp, right)
+        for i, statuses in enumerate(s.get("statuses") or []):   # burning, poisoned... under each HP bar
+            line = "   ".join(status_text(x) for x in statuses)
+            if line:
+                x = 30 if i == 0 else GW - 30
+                draw_text(surface, line, (x, 112), 30, (255, 190, 90), outline=3,
+                          anchor="midleft" if i == 0 else "midright")
 
         # status in the middle of the top bar ----------------------------------
         size = 44
@@ -575,6 +582,9 @@ class GameScreen:
         else:
             if self.offline and self.reveal and self.peer:
                 self.draw_wizard(surface, 1 - me, self.peer.opponent_pos())
+            elif s.get("opponent_pos") is not None:   # Vision
+                self.draw_wizard(surface, 1 - me, s["opponent_pos"])
+                draw_text(surface, "VISION", (self.tile_x(s["opponent_pos"]), 270), 30, (140, 230, 255), outline=3)
             self.draw_wizard(surface, me, s["your_pos"])
 
         # hand ----------------------------------------------------------------

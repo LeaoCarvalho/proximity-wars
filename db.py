@@ -188,6 +188,7 @@ _CAST = ("SELECT x.card_name FROM MatchAction x WHERE x.match_id = MatchAttack.m
          "AND x.action = 'attack' AND x.error IS NULL ORDER BY x.seq {} LIMIT 1")
 _NAME = "(SELECT name FROM Attack WHERE id = MatchAttack.attack_id)"
 MIGRATIONS = [
+    ("Attack", "effects", "TEXT", []),
     ("MatchAttack", "uses", "INTEGER NOT NULL DEFAULT 0",
      [f"UPDATE MatchAttack SET uses = (SELECT COUNT(*) FROM MatchAction x WHERE x.match_id = MatchAttack.match_id "
       f"AND x.action = 'attack' AND x.error IS NULL AND x.card_name = {_NAME})"]),

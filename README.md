@@ -80,6 +80,29 @@ python main.py --host wss://YOUR-SERVICE.onrender.com/ws
 
 The server address can also be edited on the menu screen.
 
+## Card effects
+
+Cards can have **effects** besides damage. Durations count the affected player's own turns, and effects on the enemy only happen when the card hits (effects on yourself always happen).
+
+| Effect | Syntax | What it does |
+|---|---|---|
+| Burning | `burn(x)` | At the start of each of the target's turns: x damage, then x-1, ... down to 1 |
+| Poisoned | `poison(n, x)` | x damage after n turns |
+| Stopped | `stun(n)` | Can't move for n turns (can still cast and cure) |
+| Confused | `confuse(n)` | For n turns each move has a 50% chance to go the other way |
+| Pulled / Pushed | `pull(n)` / `push(n)` | Moved 1 tile toward / away from the caster at the start of each of n turns |
+| Disenchanted | `silence(n)` | Can't cast cards for n turns |
+| Fast | `haste(n)` | Every move goes 2 tiles (or as far as the region allows) for n turns |
+| Abducted | `abduct` | Teleported to a random tile of their own side at the start of their next turn |
+| Vision | `vision(n)` | Sees the opponent's position for n turns |
+| Delayed healing | `delayed_heal(n, x)` | +x HP after n turns |
+| Heal | `heal(x)` | +x HP now |
+| Switch | `swap_hands` | Both players swap hands |
+
+Each effect has a default target (`haste`, `vision`, `heal`, `delayed_heal` hit yourself, the rest the enemy); write `self:` or `enemy:` in front to change it, e.g. `enemy: delayed_heal(3, 16)`. In the attack editor (dev mode) the **Effects** box takes these, separated by `;`. In JSON an attack has `"effects": [{"type": "burn", "amount": 3}, ...]`. Statuses show under each HP bar during a match; a player who can neither move nor cast skips their turn.
+
+**All 30 cards** (setup screen, Attack list) loads the full card list: the 15 original attacks (Fireball now does 3 damage and burns for 3 turns) and the 15 new ones (Speed, Cure, Open your eyes, Hellfire, Abduct, Poison knife, Get over here, Poison dart, Stop!, Disenchant, Confusion spear, Get away from me, Regret knife, Reinforcements, Switch!). Use the 2-2-1 or Roguelike attack mode with it: Default allows at most 9 attacks. In 2-2-1 only 5 cards are in play for the whole match, so a deal with no damaging card can't end.
+
 ## Rules test lab
 
 The client opens on a menu:

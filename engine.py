@@ -10,7 +10,12 @@ import copy
 import random
 from dataclasses import dataclass, field
 
-from rules import BOARD_W, PLAYER_KEYS, REGION_SIZE, region_tiles
+from rules import BOARD_W, EFFECTS, PLAYER_KEYS, REGION_SIZE, region_tiles
+
+# Statuses that last a number of the affected player's turns and count down at the END of them.
+DURATION = ("stun", "confuse", "silence", "haste", "vision")
+# Statuses that act at the START of the affected player's turn.
+STACKING = ("poison", "delayed_heal")   # several can run at once; others replace the old one
 
 
 @dataclass
@@ -41,6 +46,10 @@ class Player:
     discards: int = 0          # roguelike: discards since the last offer
     pending_offers: int = 0    # roguelike: offers earned but not yet shown
     offer: list | None = None  # roguelike: cards to choose from right now
+    statuses: list = field(default_factory=list)   # [{"type", "turns"/"amount"/"dir", "fresh"}]
+
+    def has(self, kind):
+        return any(s["type"] == kind for s in self.statuses)
 
 
 def build_cures(cfg, player_index, rng):
@@ -75,6 +84,7 @@ class Match:
         self.game_over = False
         self.winner = None
         self.wait_card = None
+        self.notes = [[], []]   # event lines from turn starts (burn, poison...), sent with the next states
 
         self.players = []
         for i, key in enumerate(PLAYER_KEYS):
@@ -168,10 +178,145 @@ class Match:
         p = self.players[index]
         p.cures_this_turn = 0
         self._tick_cures(p.cures)
+        self._start_statuses(index)
+        if self.game_over:
+            return
+        if not self._can_move(p) and not self._can_attack(p):
+            self._note(index, "You can't move or cast: turn skipped.", "Opponent can't move or cast: turn skipped.")
+            self._end_turn()
 
     def _end_turn(self):
+        self._finish_statuses(self.turn)
         self.turn = 1 - self.turn
         self._begin_turn(self.turn)
+
+    # ------------------------------------------------------------------
+    # Statuses
+    # ------------------------------------------------------------------
+    def _note(self, index, mine, theirs=None):
+        self.notes[index].append(mine)
+        if theirs:
+            self.notes[1 - index].append(theirs)
+
+    def _region(self, index):
+        lo = index * REGION_SIZE
+        return lo, lo + REGION_SIZE - 1
+
+    def _start_statuses(self, index):
+        p = self.players[index]
+        lo, hi = self._region(index)
+        keep = []
+        for s in p.statuses:
+            kind = s["type"]
+            if kind == "burn":
+                self._hurt(index, s["amount"], "You burn", "Opponent burns")
+                s["amount"] -= 1
+                if s["amount"] > 0:
+                    keep.append(s)
+            elif kind in ("poison", "delayed_heal"):
+                s["turns"] -= 1
+                if s["turns"] > 0:
+                    keep.append(s)
+                elif kind == "poison":
+                    self._hurt(index, s["amount"], "The poison hits you", "The poison hits the opponent")
+                else:
+                    gained = min(self.max_hp, p.hp + s["amount"]) - p.hp
+                    p.hp += gained
+                    self._note(index, f"You heal +{gained} HP.", f"Opponent heals +{gained} HP.")
+            elif kind in ("pull", "push"):
+                new = max(lo, min(hi, p.pos + s["dir"]))
+                if new != p.pos:
+                    p.pos = new
+                    self._note(index, f"You are {'pulled' if kind == 'pull' else 'pushed'} to tile {new + 1}.",
+                               f"Opponent is {'pulled' if kind == 'pull' else 'pushed'}.")
+                s["turns"] -= 1
+                if s["turns"] > 0:
+                    keep.append(s)
+            elif kind == "abduct":
+                p.pos = self.rng.randint(lo, hi)
+                self._note(index, f"You were abducted to tile {p.pos + 1}!", "Opponent was abducted.")
+            else:
+                keep.append(s)
+            if self.game_over:
+                return
+        p.statuses = keep
+
+    def _finish_statuses(self, index):
+        p = self.players[index]
+        keep = []
+        for s in p.statuses:
+            if s["type"] in DURATION:
+                if s.pop("fresh", False):      # applied during this same turn: starts counting next turn
+                    keep.append(s)
+                    continue
+                s["turns"] -= 1
+                if s["turns"] <= 0:
+                    continue
+            keep.append(s)
+        p.statuses = keep
+
+    def _hurt(self, index, amount, mine, theirs):
+        p = self.players[index]
+        p.hp = max(0, p.hp - amount)
+        self._note(index, f"{mine}: -{amount} HP.", f"{theirs}: -{amount} HP.")
+        if p.hp <= 0 and not self.game_over:
+            self.game_over = True
+            self.winner = 1 - index
+            self._note(index, "You lose.", "You win!")
+
+    def _apply_effects(self, caster, card, hit):
+        """Effects on the enemy need a hit; effects on yourself always happen. Returns event lines."""
+        mine, theirs = [], []
+        enemy = 1 - caster
+        for e in card.get("effects", []):
+            kind, target = e["type"], e.get("target", EFFECTS[e["type"]][1])
+            label = EFFECTS[kind][3]
+            if kind == "swap_hands":
+                a, b = self.players
+                a.hand, b.hand = b.hand, a.hand
+                mine.append("You swapped hands with the opponent!")
+                theirs.append("The opponent swapped hands with you!")
+                continue
+            if target == "enemy" and not hit:
+                continue
+            who = enemy if target == "enemy" else caster
+            p = self.players[who]
+            if kind == "heal":
+                gained = min(self.max_hp, p.hp + e["amount"]) - p.hp
+                p.hp += gained
+                if who == caster:
+                    mine.append(f"You heal +{gained} HP.")
+                    theirs.append(f"Opponent heals +{gained} HP.")
+                else:
+                    mine.append(f"Opponent heals +{gained} HP.")
+                    theirs.append(f"You heal +{gained} HP.")
+                continue
+            status = {"type": kind}
+            for key in ("turns", "amount"):
+                if key in e:
+                    status[key] = e[key]
+            if kind in ("pull", "push"):
+                toward = 1 if self.players[caster].pos > p.pos else -1
+                status["dir"] = toward if kind == "pull" else -toward
+            if kind in DURATION and who == self.turn:
+                status["fresh"] = True
+            if kind not in STACKING:
+                p.statuses = [s for s in p.statuses if s["type"] != kind]
+            p.statuses.append(status)
+            detail = _status_text(status)
+            if who == enemy:
+                mine.append(f"Opponent: {detail}.")
+                theirs.append(f"You: {detail}.")
+            else:
+                mine.append(f"You: {detail}.")
+                theirs.append(f"Opponent: {detail}.")
+        return mine, theirs
+
+    def _can_move(self, p):
+        return not p.has("stun")
+
+    def _can_attack(self, p):
+        return not p.has("silence") and bool(p.hand or p.offer)
 
     def start(self):
         self._begin_turn(self.turn)
@@ -198,12 +343,27 @@ class Match:
         if direction not in (-1, 1):
             return self._error(player, "Invalid move.")
         p = self.players[player]
-        new_pos = p.pos + direction
-        if new_pos + 1 not in region_tiles(player):
+        if not self._can_move(p):
+            return self._error(player, "You can't move this turn (Stop!).")
+        if p.pos + direction + 1 not in region_tiles(player):
             return self._error(player, "You cannot leave your region.")
+        mine = []
+        if p.has("confuse") and self.rng.random() < 0.5:
+            direction = -direction
+            mine.append("You are confused and stumble the other way!")
+        lo, hi = self._region(player)
+        steps = 2 if p.has("haste") else 1
+        new_pos = p.pos
+        for _ in range(steps):
+            if lo <= new_pos + direction <= hi:
+                new_pos += direction
+        if new_pos == p.pos:
+            mine.append("You couldn't move.")
+        else:
+            mine.append(f"You moved to tile {new_pos + 1}.")
         p.pos = new_pos
         self._end_turn()
-        return self._states_for(player, [f"You moved to tile {new_pos + 1}."], ["Opponent moved."])
+        return self._states_for(player, mine, ["Opponent moved."])
 
     def _heal(self, player):
         p = self.players[player]
@@ -229,6 +389,8 @@ class Match:
             if p.offer is not None:
                 return self._error(player, "Pick a new card first.")
             return self._error(player, "You have no cards left.")
+        if p.has("silence"):
+            return self._error(player, "You can't cast this turn (disenchanted).")
         card_index = msg.get("card")
         if not isinstance(card_index, int) or isinstance(card_index, bool) or not 0 <= card_index < len(p.hand):
             return self._error(player, "Invalid card.")
@@ -257,12 +419,23 @@ class Match:
                 extra.append("Choose a new card.")
 
         name = card["name"]
-        if hit:
+        aims = card["damage"] > 0 or any(e.get("target", EFFECTS[e["type"]][1]) == "enemy"
+                                         for e in card.get("effects", []))
+        if not aims:
+            mine = [f"You cast {name}."]
+            theirs = [f"Opponent cast {name}."]
+        elif hit and damage:
             mine = [f"{name}: HIT for {damage} damage."]
             theirs = [f"Opponent's {name} hit you for {damage} damage."]
+        elif hit:
+            mine = [f"{name}: HIT."]
+            theirs = [f"Opponent's {name} hit you."]
         else:
             mine = [f"{name}: MISS."]
             theirs = [f"Opponent's {name} missed."]
+        fx_mine, fx_theirs = self._apply_effects(player, card, hit)
+        mine += fx_mine
+        theirs += fx_theirs
 
         if enemy.hp <= 0:
             self.game_over = True
@@ -317,9 +490,15 @@ class Match:
             "cure_group_timer": cs.group_timer,
             "cures_left_this_turn": self.cfg["cures_per_turn"] - p.cures_this_turn,
             "cure_ends_turn": self.cfg["cure_ends_turn"],
+            # statuses of Player 1 and Player 2 (both players see both)
+            "statuses": [[{k: v for k, v in s.items() if k != "fresh"} for s in q.statuses] for q in self.players],
+            "can_move": self._can_move(p),
+            "can_attack": self._can_attack(p),
             "game_over": self.game_over,
             "winner": self.winner,
         }
+        if p.has("vision"):
+            view["opponent_pos"] = enemy.pos
         if self.mode["type"] == "2-2-1":
             view["wait_card"] = copy.deepcopy(self.wait_card)
         if self.mode["type"] == "roguelike":
@@ -332,8 +511,9 @@ class Match:
         out = []
         for i, events in enumerate((events0, events1)):
             state = self.view(i)
-            state["events"] = events
+            state["events"] = list(events) + self.notes[i]
             out.append((i, state))
+        self.notes = [[], []]
         return out
 
     def _states_for(self, actor, mine, theirs):
@@ -345,4 +525,20 @@ class Match:
         return [(player, {"type": "error", "message": message})]
 
 
-__all__ = ["Match", "BOARD_W"]
+def _status_text(s):
+    """Human text for a status, e.g. "Poisoned (25 dmg in 6 turns)"."""
+    kind = s["type"]
+    label = EFFECTS[kind][3]
+    if kind == "burn":
+        return f"{label} ({s['amount']})"
+    if kind == "poison":
+        return f"{label} ({s['amount']} dmg in {s['turns']})"
+    if kind == "delayed_heal":
+        return f"{label} (+{s['amount']} in {s['turns']})"
+    if "turns" in s:
+        return f"{label} ({s['turns']} turn{'s' if s['turns'] != 1 else ''})"
+    return label
+
+
+__all__ = ["Match", "BOARD_W", "status_text"]
+status_text = _status_text

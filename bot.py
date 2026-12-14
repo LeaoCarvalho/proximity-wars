@@ -22,12 +22,14 @@ def legal_actions(view):
 
     pos = view["your_pos"]
     lo = 0 if view["player"] == 0 else REGION_SIZE
-    for d in (-1, 1):
-        if lo <= pos + d < lo + REGION_SIZE:
-            actions.append({"action": "move", "direction": d})
+    if view.get("can_move", True):
+        for d in (-1, 1):
+            if lo <= pos + d < lo + REGION_SIZE:
+                actions.append({"action": "move", "direction": d})
     if view["cures_left_this_turn"] > 0 and any(c["active"] and c["tile"] == pos for c in view["cures"]):
         actions.append({"action": "heal"})
-    actions += [{"action": "attack", "card": i} for i in range(len(view["hand"]))]
+    if view.get("can_attack", True):
+        actions += [{"action": "attack", "card": i} for i in range(len(view["hand"]))]
     return actions
 
 
