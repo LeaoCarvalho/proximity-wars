@@ -9,7 +9,7 @@ import pygame
 
 import sprites
 from engine import status_text
-from rules import DEFAULT_TIER, MAX_DISTANCE
+from rules import DEFAULT_TIER, MAX_DISTANCE, effects_to_text
 from ui import BAD, GOOD, WARN, mouse_pos
 
 GW, GH = 1920, 1080
@@ -24,10 +24,29 @@ WIZARD_SCALE = 0.55      # same scale for both mages so their pixels match
 WIZARD_FEET = RING_MID + 12
 NUMBER_Y = 440
 
-CARD_W, CARD_H = 416, 286    # card template size; cards are drawn at this size, then scaled
-CARD_MAX_W = 410
-CARD_GAP = 18
-HAND_BOTTOM = 977
+CARD_W, CARD_H = 320, 400    # cards stand up (4:5); drawn at this size, then scaled
+CARD_MAX_W = 296
+CARD_GAP = 26
+HAND_AREA = pygame.Rect(40, 672, 1380, 370)    # the cards in hand (bottom left)
+LOG_RECT = pygame.Rect(1450, 664, 440, 378)    # the log of cards played (bottom right)
+STATUS_Y, STATUS_SIZE, STATUS_GAP = 100, 62, 10   # effect squares under the HP bars
+LOG_ROWS = 5
+
+# effect squares: short label and colour
+STATUS_LOOK = {
+    "burn": ("BURN", (232, 104, 36)),
+    "poison": ("PSN", (112, 190, 52)),
+    "stun": ("STOP", (206, 58, 58)),
+    "confuse": ("CONF", (178, 104, 226)),
+    "pull": ("PULL", (70, 150, 228)),
+    "push": ("PUSH", (70, 150, 228)),
+    "silence": ("SIL", (120, 120, 150)),
+    "haste": ("FAST", (236, 200, 48)),
+    "abduct": ("ABD", (146, 84, 196)),
+    "vision": ("EYE", (80, 214, 226)),
+    "delayed_heal": ("HEAL", (80, 210, 116)),
+}
+YOU_COLOR, OPP_COLOR = (120, 220, 255), (255, 170, 90)
 
 WHITE = (255, 255, 255)
 BLACK = (0, 0, 0)
@@ -94,74 +113,133 @@ def fit(s, size, max_w, bold=True):
 
 
 # ----------------------------------------------------------------------
-# Cards (layout measured on the 416x286 templates in assets/card_<tier>.png)
+# Cards: drawn by hand, standing up (4:5), at CARD_W x CARD_H, then scaled
 # ----------------------------------------------------------------------
 _cards = {}
-METER_SRC_X0, METER_SRC_STEP, METER_SRC_Y, METER_SIZE = 12, 32, 126, 29   # icon grid in distance_meter.png
-METER_X0, METER_STEP, METER_Y = 14, 32.75, 241                              # where the icons go on the card
-ART_BOX = pygame.Rect(14, 86, 388, 104)                                     # between the name and desc bands
+TIER_COLORS = {                       # (light, dark) of the card body
+    "bronze": ((222, 146, 78), (118, 62, 24)),
+    "silver": ((218, 224, 236), (98, 106, 128)),
+    "gold": ((252, 216, 92), (158, 108, 16)),
+}
+PANEL = (16, 10, 24)
+NAME_BOX = pygame.Rect(16, 16, 288, 54)
+ART_CENTER, ART_R = (160, 176), 94      # the diamond
+DESC_BOX = pygame.Rect(16, 282, 222, 52)
+RANGE_BOX = pygame.Rect(16, 340, 222, 44)
+DMG_BOX = pygame.Rect(246, 282, 58, 102)
 
 
 def _card_key(card):
     return (card["name"], card["damage"], tuple(card["tiles"]), card.get("desc", ""),
-            card.get("tier", DEFAULT_TIER), card.get("art", ""))
+            card.get("tier", DEFAULT_TIER), card.get("art", ""), effects_to_text(card.get("effects")))
 
 
-def _fallback_template():
-    surf = pygame.Surface((CARD_W, CARD_H), pygame.SRCALPHA)
-    pygame.draw.rect(surf, (150, 110, 60), surf.get_rect(), border_radius=14)
-    pygame.draw.rect(surf, BLACK, surf.get_rect(), 8, border_radius=14)
-    pygame.draw.rect(surf, BLACK, (0, 28, 338, 55), border_radius=10)
-    pygame.draw.rect(surf, BLACK, (14, 193, 292, 37), border_radius=10)
-    pygame.draw.rect(surf, BLACK, (315, 193, 87, 77), border_radius=12)
-    return surf
+def _rounded_mask(size, radius):
+    mask = pygame.Surface(size, pygame.SRCALPHA)
+    pygame.draw.rect(mask, (255, 255, 255, 255), mask.get_rect(), border_radius=radius)
+    return mask
+
+
+def _diamond(center, r):
+    cx, cy = center
+    return [(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)]
+
+
+def _wrap(s, size, width, lines=2):
+    words, out, cur = str(s).split(), [], ""
+    for w in words:
+        test = (cur + " " + w).strip()
+        if gfont(size, False).size(test)[0] <= width:
+            cur = test
+        else:
+            out.append(cur)
+            cur = w
+    out.append(cur)
+    out = [x for x in out if x]
+    if len(out) > lines:
+        out = out[:lines]
+        out[-1] = fit(out[-1] + " ...", size, width, False)
+    return out
+
+
+def draw_range(surface, tiles, rect, light, size=None):
+    """The 1-9 distance meter: hit distances lit, the others dark."""
+    gap = max(2, rect.w // 70)
+    box = min(rect.h, (rect.w - gap * (MAX_DISTANCE - 1)) // MAX_DISTANCE)
+    x0 = rect.x + (rect.w - (box * MAX_DISTANCE + gap * (MAX_DISTANCE - 1))) // 2
+    y = rect.centery - box // 2
+    for d in range(1, MAX_DISTANCE + 1):
+        r = pygame.Rect(x0 + (d - 1) * (box + gap), y, box, box)
+        hit = d in tiles
+        pygame.draw.rect(surface, light if hit else (52, 46, 62), r, border_radius=max(2, box // 5))
+        if not hit:
+            pygame.draw.rect(surface, (90, 84, 100), r, 1, border_radius=max(2, box // 5))
+        draw_text(surface, d, r.center, size or max(10, box - 6), (20, 14, 28) if hit else (130, 124, 140), bold=True)
 
 
 def render_card(card):
-    """The card at template size (416x286)."""
+    """The card at full size (CARD_W x CARD_H)."""
     key = _card_key(card)
     if key in _cards:
         return _cards[key]
-    template = sprites.card_template(card.get("tier", DEFAULT_TIER)) or sprites.card_template(DEFAULT_TIER)
-    surf = template.copy() if template else _fallback_template()
+    light, dark = TIER_COLORS.get(card.get("tier", DEFAULT_TIER), TIER_COLORS[DEFAULT_TIER])
+    surf = pygame.Surface((CARD_W, CARD_H), pygame.SRCALPHA)
+    for y in range(CARD_H):                       # body: light at the top, dark at the bottom
+        t = y / (CARD_H - 1)
+        color = [round(light[k] + (dark[k] - light[k]) * t) for k in range(3)]
+        pygame.draw.line(surf, color, (0, y), (CARD_W, y))
+    surf.blit(_rounded_mask((CARD_W, CARD_H), 24), (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
+    pygame.draw.rect(surf, BLACK, surf.get_rect(), 6, border_radius=24)
 
+    pygame.draw.rect(surf, PANEL, NAME_BOX, border_radius=12)
+    draw_text(surf, fit(card["name"], 32, NAME_BOX.w - 24), (NAME_BOX.x + 14, NAME_BOX.centery + 1), 32,
+              anchor="midleft")
+
+    # art inside a diamond
+    points = _diamond(ART_CENTER, ART_R)
+    pygame.draw.polygon(surf, (34, 20, 52), points)
+    side = ART_R * 2
     art = sprites.card_art(card)
     if art:
-        scale = min(ART_BOX.w / art.get_width(), ART_BOX.h / art.get_height(), 1.0)
-        if scale < 1.0:
-            art = pygame.transform.smoothscale(
-                art, (round(art.get_width() * scale), round(art.get_height() * scale)))
-        surf.blit(art, art.get_rect(center=ART_BOX.center))
+        box = side * 0.72   # fits inside the diamond without being cut
+        scale = min(box / art.get_width(), box / art.get_height())
+        art = pygame.transform.smoothscale(art, (round(art.get_width() * scale), round(art.get_height() * scale)))
+        layer = pygame.Surface((side, side), pygame.SRCALPHA)
+        layer.blit(art, art.get_rect(center=(ART_R, ART_R)))
+        mask = pygame.Surface((side, side), pygame.SRCALPHA)
+        pygame.draw.polygon(mask, (255, 255, 255, 255), _diamond((ART_R, ART_R), ART_R))
+        layer.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
+        surf.blit(layer, (ART_CENTER[0] - ART_R, ART_CENTER[1] - ART_R))
+    else:
+        draw_text(surf, card["name"][:1].upper(), ART_CENTER, 92, light, outline=3)
+    pygame.draw.polygon(surf, BLACK, points, 5)
 
-    draw_text(surf, fit(card["name"], 36, 300), (21, 56), 36, anchor="midleft")
-    if card.get("desc"):
-        draw_text(surf, fit(card["desc"], 22, 278), (22, 211), 22, anchor="midleft")
+    # description (or the effects), range and damage
+    pygame.draw.rect(surf, PANEL, DESC_BOX, border_radius=10)
+    desc = card.get("desc") or effects_to_text(card.get("effects"))
+    lines = _wrap(desc, 18, DESC_BOX.w - 16) if desc else []
+    for i, line in enumerate(lines):
+        y = DESC_BOX.centery + (i - (len(lines) - 1) / 2) * 21
+        draw_text(surf, line, (DESC_BOX.x + 9, round(y)), 18, (236, 230, 244), bold=False, anchor="midleft")
+    pygame.draw.rect(surf, PANEL, RANGE_BOX, border_radius=10)
+    draw_range(surf, card["tiles"], RANGE_BOX.inflate(-10, -12), light, 15)
+    pygame.draw.rect(surf, PANEL, DMG_BOX, border_radius=12)
+    draw_text(surf, "DMG", (DMG_BOX.centerx, DMG_BOX.y + 16), 15, (190, 180, 205))
     dmg = str(card["damage"])
-    draw_text(surf, dmg, (359, 231), 36 if len(dmg) < 3 else 28, outline=2)
-
-    meter = sprites.distance_meter()
-    for d in range(1, MAX_DISTANCE + 1):
-        src = pygame.Rect(METER_SRC_X0 + (d - 1) * METER_SRC_STEP, METER_SRC_Y, METER_SIZE, METER_SIZE)
-        dst = pygame.Rect(round(METER_X0 + (d - 1) * METER_STEP), METER_Y, METER_SIZE, METER_SIZE)
-        hit = d in card["tiles"]
-        if meter:
-            icon = meter.subsurface(src).copy()
-            if not hit:
-                icon.fill((255, 255, 255, 75), special_flags=pygame.BLEND_RGBA_MULT)
-            surf.blit(icon, dst)
-        else:
-            pygame.draw.ellipse(surf, (20, 20, 20) if hit else (90, 90, 90), dst)
-            draw_text(surf, d, dst.center, 18, WHITE if hit else (150, 150, 150))
+    draw_text(surf, dmg, (DMG_BOX.centerx, DMG_BOX.centery + 10), 44 if len(dmg) < 3 else 32, light, outline=2)
     _cards[key] = surf
     return surf
+
+
+def card_size(w):
+    return w, round(w * CARD_H / CARD_W)
 
 
 def scaled_card(card, w):
     key = (_card_key(card), w)
     if key not in _cards:
         base = render_card(card)
-        h = round(w * CARD_H / CARD_W)
-        _cards[key] = base if w == CARD_W else pygame.transform.smoothscale(base, (w, h))
+        _cards[key] = base if w == CARD_W else pygame.transform.smoothscale(base, card_size(w))
     return _cards[key]
 
 
@@ -203,6 +281,7 @@ class GameScreen:
         self.status = "Starting..." if offline else "Connecting..."
         self.status_color = WARN
         self.log = []
+        self.cast_log = []   # cards played that this player may know about, oldest first
 
     # ------------------------------------------------------------------
     # Transport
@@ -257,6 +336,7 @@ class GameScreen:
             self.state = msg
             hand = msg.get("hand", [])
             self.selected = max(0, min(self.selected, len(hand) - 1))
+            self.cast_log = (self.cast_log + list(msg.get("casts") or []))[-40:]
             for e in msg.get("events", []):
                 self.add_log(e)
             self._refresh_status()
@@ -326,19 +406,19 @@ class GameScreen:
     def hand_layout(self):
         s = self.state
         n = max(1, len(s["hand"]) + (1 if s.get("wait_card") else 0))
-        w = min(CARD_MAX_W, (GW - 120 - CARD_GAP * (n - 1)) // n)
-        h = round(w * CARD_H / CARD_W)
+        w = min(CARD_MAX_W, (HAND_AREA.w - CARD_GAP * (n - 1)) // n)
+        w, h = card_size(w)
         total = n * w + CARD_GAP * (n - 1)
-        x0 = (GW - total) // 2
-        return [pygame.Rect(x0 + i * (w + CARD_GAP), HAND_BOTTOM - h, w, h) for i in range(n)]
+        x0 = HAND_AREA.x + (HAND_AREA.w - total) // 2
+        return [pygame.Rect(x0 + i * (w + CARD_GAP), HAND_AREA.bottom - h, w, h) for i in range(n)]
 
     def offer_layout(self):
         offer = self.state.get("offer") or []
-        w, gap = 250, 24
-        h = round(w * CARD_H / CARD_W)
+        w, gap = 232, 30
+        w, h = card_size(w)
         total = len(offer) * w + gap * (len(offer) - 1)
         x0 = (GW - total) // 2
-        return [pygame.Rect(x0 + i * (w + gap), 176, w, h) for i in range(len(offer))]
+        return [pygame.Rect(x0 + i * (w + gap), 210, w, h) for i in range(len(offer))]
 
     # ------------------------------------------------------------------
     # Input
@@ -514,15 +594,75 @@ class GameScreen:
 
     def draw_card(self, surface, rect, card, selected=False, hover=False, dim=False):
         img = scaled_card(card, rect.w)
-        r = rect.move(0, -26 if selected else -10 if hover else 0)
+        r = rect.move(0, -24 if selected else -10 if hover else 0)
         if selected:
-            pygame.draw.rect(surface, WHITE, r.inflate(14, 14), 5, border_radius=16)
+            pygame.draw.rect(surface, WHITE, r.inflate(14, 14), 5, border_radius=24)
         surface.blit(img, r)
         if dim:
             shade = pygame.Surface(r.size, pygame.SRCALPHA)
             shade.fill((10, 0, 20, 120))
             surface.blit(shade, r)
         return r
+
+    def draw_statuses(self, surface, statuses, right, mouse):
+        """Small squares (one per effect) under an HP bar. Returns a tooltip for the hovered one."""
+        tip = None
+        size, gap = STATUS_SIZE, STATUS_GAP
+        for k, st in enumerate(statuses):
+            label, color = STATUS_LOOK.get(st["type"], (st["type"][:4].upper(), (150, 150, 150)))
+            x = GW - 18 - size - k * (size + gap) if right else 18 + k * (size + gap)
+            r = pygame.Rect(x, STATUS_Y, size, size)
+            pygame.draw.rect(surface, BLACK, r.inflate(6, 6), border_radius=12)
+            pygame.draw.rect(surface, color, r, border_radius=10)
+            draw_text(surface, label, (r.centerx, r.y + 20), 19, WHITE, outline=2)
+            count = st.get("amount") if st["type"] == "burn" else st.get("turns")
+            if count is not None:
+                draw_text(surface, count, (r.right - 8, r.bottom - 4), 26, WHITE, outline=2, anchor="bottomright")
+            if r.collidepoint(mouse):
+                tip = ((r.centerx, r.bottom + 12), status_text(st))
+        return tip
+
+    def who(self, player):
+        """Short name of a player for the card log."""
+        if self.spectator:
+            return f"BOT {player + 1}", YOU_COLOR if player == 0 else OPP_COLOR
+        if self.hot_seat:
+            return f"P{player + 1}", YOU_COLOR if player == 0 else OPP_COLOR
+        if player == self.state["player"]:
+            return "YOU", YOU_COLOR
+        return ("BOT" if self.opponent_is_bot() else "OPP."), OPP_COLOR
+
+    def draw_log(self, surface):
+        """The last cards played that this player can know about (bottom right)."""
+        panel = pygame.Surface(LOG_RECT.size, pygame.SRCALPHA)
+        pygame.draw.rect(panel, (12, 6, 22, 215), panel.get_rect(), border_radius=20)
+        pygame.draw.rect(panel, (190, 180, 215, 255), panel.get_rect(), 3, border_radius=20)
+        surface.blit(panel, LOG_RECT.topleft)
+        draw_text(surface, "CARDS PLAYED", (LOG_RECT.x + 22, LOG_RECT.y + 26), 24, SOFT, anchor="midleft")
+        if not self.cast_log:
+            draw_text(surface, "No cards played yet.", (LOG_RECT.centerx, LOG_RECT.y + 110), 24, FAINT)
+            return
+        row_h = (LOG_RECT.h - 52) // LOG_ROWS
+        for k, c in enumerate(reversed(self.cast_log[-LOG_ROWS:])):   # newest at the top
+            top = LOG_RECT.y + 48 + k * row_h
+            if k:
+                pygame.draw.line(surface, (70, 60, 90), (LOG_RECT.x + 16, top - 3), (LOG_RECT.right - 16, top - 3))
+            name, color = self.who(c["by"])
+            x = LOG_RECT.x + 18
+            tag = draw_text(surface, name, (x, top + 18), 22, color, anchor="midleft")
+            result = "CAST" if c.get("hit") is None else "HIT" if c["hit"] else "MISS"
+            rcolor = SOFT if result == "CAST" else CURE_GREEN if result == "HIT" else TARGET_RED
+            res = draw_text(surface, result, (LOG_RECT.right - 18, top + 18), 22, rcolor, anchor="midright")
+            dmg = draw_text(surface, f"{c['damage']} dmg", (res.x - 14, top + 18), 22, WHITE, bold=False,
+                            anchor="midright")
+            draw_text(surface, fit(c["name"], 24, dmg.x - tag.right - 22), (tag.right + 10, top + 18), 24,
+                      anchor="midleft")
+            light = TIER_COLORS.get(c.get("tier") or DEFAULT_TIER, TIER_COLORS[DEFAULT_TIER])[0]
+            meter = pygame.Rect(x, top + 34, 190, 24)
+            draw_range(surface, c["tiles"], meter, light, 13)
+            if c.get("effects"):
+                draw_text(surface, fit(c["effects"], 18, LOG_RECT.right - meter.right - 30),
+                          (meter.right + 12, meter.centery), 18, FAINT, bold=False, anchor="midleft")
 
     def draw(self, surface):
         self.draw_background(surface)
@@ -549,12 +689,10 @@ class GameScreen:
         left_hp, right_hp = (s["your_hp"], s["opponent_hp"]) if me == 0 else (s["opponent_hp"], s["your_hp"])
         self.draw_health(surface, pygame.Rect(18, 25, 668, 60), left_hp, max_hp, left)
         self.draw_health(surface, pygame.Rect(GW - 18 - 668, 25, 668, 60), right_hp, max_hp, right)
-        for i, statuses in enumerate(s.get("statuses") or []):   # burning, poisoned... under each HP bar
-            line = "   ".join(status_text(x) for x in statuses)
-            if line:
-                x = 30 if i == 0 else GW - 30
-                draw_text(surface, line, (x, 112), 30, (255, 190, 90), outline=3,
-                          anchor="midleft" if i == 0 else "midright")
+        mouse = mouse_pos()
+        tip = None
+        for i, statuses in enumerate(s.get("statuses") or []):   # effect squares under each HP bar
+            tip = self.draw_statuses(surface, statuses, right=i == 1, mouse=mouse) or tip
 
         # status in the middle of the top bar ----------------------------------
         size = 44
@@ -567,7 +705,6 @@ class GameScreen:
         hand = s["hand"]
         show_targets = hand and not s["game_over"] and not self.spectator
         targets = set(self.target_tiles(hand[self.selected])) if show_targets else set()
-        mouse = mouse_pos()
         hover_tile = next((t for t in targets if self.tile_rect(t).collidepoint(mouse)), None)
         cures_by_tile = {}
         for c in s["cures"]:
@@ -596,7 +733,8 @@ class GameScreen:
             else:
                 self.draw_card(surface, rects[i], card, selected=i == self.selected, hover=i == hovered)
         if not hand:
-            draw_text(surface, "No cards in hand.", (GW // 2, 840), 34, FAINT, outline=2)
+            draw_text(surface, "No cards in hand.", HAND_AREA.center, 34, FAINT, outline=2)
+        self.draw_log(surface)
         if s.get("wait_card"):
             r = self.draw_card(surface, rects[-1], s["wait_card"], dim=True)
             draw_text(surface, "WAITING CARD (shared)", (r.centerx, r.y - 18), 24, (255, 220, 120), outline=2)
@@ -626,7 +764,14 @@ class GameScreen:
                 hint += "    Tab: switch player"
             if self.offline:
                 hint += "    V: show/hide opponent"
-        draw_text(surface, hint, (GW // 2, 1052), 22, FAINT, outline=2)
+        draw_text(surface, hint, (GW // 2, 1062), 20, FAINT, outline=2)
+        if tip:   # full name of the hovered effect square
+            pos, line = tip
+            r = draw_text(surface, line, pos, 26, WHITE, outline=0, anchor="midtop")
+            box = r.inflate(24, 12)
+            pygame.draw.rect(surface, (14, 8, 24), box, border_radius=10)
+            pygame.draw.rect(surface, (170, 160, 190), box, 2, border_radius=10)
+            draw_text(surface, line, pos, 26, WHITE, anchor="midtop")
 
         if s["game_over"]:
             overlay = pygame.Surface((GW, GH), pygame.SRCALPHA)

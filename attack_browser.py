@@ -254,11 +254,11 @@ class AttackBrowser:
 
         focus = next(((e, a) for e, a in self.entries if e["id"] == self.focus), None)
         if focus:
-            from game import scaled_card
+            from game import card_size, scaled_card
             entry, attack = focus
-            px, w = 700, 370
+            px, w = 735, 290
             surface.blit(scaled_card(attack, w), (px, self.LIST_Y))
-            y = self.LIST_Y + round(w * 286 / 416) + 14
+            y = self.LIST_Y + card_size(w)[1] + 14
             n = entry.get("matches") or 0
             text(surface, f"Played in {n} match{'es' if n != 1 else ''}" if n else "Saved, not played yet",
                  (px, y), 17, MUTED)

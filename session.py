@@ -75,7 +75,7 @@ class MatchSession:
             return None, []
         return i, self.act(i, {"type": "action", **msg})
 
-    def spectator_view(self, events=()):
+    def spectator_view(self, events=(), casts=()):
         """What someone watching (bot vs bot) sees: the acting player's view plus both positions."""
         m = self.match
         who = m.winner if m.game_over and m.winner is not None else m.turn
@@ -83,6 +83,7 @@ class MatchSession:
         view["spectator"] = True
         view["positions"] = [p.pos for p in m.players]
         view["events"] = list(events)
+        view["casts"] = list(casts)   # spectators see every card cast
         return view
 
     def abort(self, disconnected=(), result="disconnected"):

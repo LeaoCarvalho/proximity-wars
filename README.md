@@ -80,6 +80,13 @@ python main.py --host wss://YOUR-SERVICE.onrender.com/ws
 
 The server address can also be edited on the menu screen.
 
+## Match screen
+
+- Top: both HP bars and whose turn it is. Under each HP bar, one small square per effect (label and turns left); hover a square for its full name.
+- Middle: the board with the mages.
+- Bottom left: your hand. Cards stand up and show name, art, description, the 1-9 range and damage; the card frame is bronze, silver or gold.
+- Bottom right: **Cards played**, the latest cards with who played them, damage, range, effects and HIT / MISS. It only shows what you could know: all your own cards, and the opponent's cards that hit you or affected the opponent themselves (Cure, Speed, Switch!...). An opponent's attack that misses stays anonymous ("Opponent's attack missed."). Spectators see every card.
+
 ## Card effects
 
 Cards can have **effects** besides damage. Durations count the affected player's own turns, and effects on the enemy only happen when the card hits (effects on yourself always happen).
@@ -187,7 +194,7 @@ Cooldowns count the owner's own turns: `1` means the cure is available again on 
 - `main.py`, `setup_screen.py`, `game.py`, `ui.py`, `sprites.py`: Pygame client (the match screen is drawn at 1920x1080 and scaled to the window, which can be resized)
 - `local_peer.py`: offline mode (hot seat, vs bot, bot vs bot), runs the match in-process
 - `feedback_screen.py`: the feedback form
-- `assets/`: sprites, card templates, distance meter and background (client only)
+- `assets/`: mage and portal sprites, card art (`assets/art/`) and background (client only). Cards are drawn in code (`game.py`, `render_card`); the old card templates and distance meter are no longer used
 
 - `db.py`: Turso database access (HTTP API), the `.env` loader, and `python db.py create`
 - `schema.sql`: the database tables

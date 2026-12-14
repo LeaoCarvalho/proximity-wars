@@ -10,7 +10,7 @@ import copy
 import random
 from dataclasses import dataclass, field
 
-from rules import BOARD_W, EFFECTS, PLAYER_KEYS, REGION_SIZE, deals_damage, region_tiles
+from rules import BOARD_W, EFFECTS, PLAYER_KEYS, REGION_SIZE, deals_damage, effects_to_text, region_tiles
 
 # Statuses that last a number of the affected player's turns and count down at the END of them.
 DURATION = ("stun", "confuse", "silence", "haste", "vision")
@@ -85,6 +85,7 @@ class Match:
         self.winner = None
         self.wait_card = None
         self.notes = [[], []]   # event lines from turn starts (burn, poison...), sent with the next states
+        self.casts = [[], []]   # cards each player may see cast (for the client's card log)
 
         self.players = []
         for i, key in enumerate(PLAYER_KEYS):
@@ -465,6 +466,17 @@ class Match:
         else:
             mine = [f"{name}: MISS."]
             theirs = [f"Opponent's {name} missed."]
+        # The opponent only learns which card it was if it affected them (a hit) or the caster
+        # (an effect on themselves, or Switch!). A plain miss stays anonymous.
+        on_self = any(e.get("target", EFFECTS[e["type"]][1]) in ("self", "both") for e in card.get("effects", []))
+        known = (hit and aims) or on_self or not aims
+        if not known:
+            theirs = ["Opponent's attack missed."]
+        cast = {"by": player, "name": name, "damage": card["damage"], "tiles": list(card["tiles"]),
+                "tier": card.get("tier"), "hit": hit if aims else None, "effects": effects_to_text(card.get("effects"))}
+        self.casts[player].append(cast)
+        if known:
+            self.casts[other].append(dict(cast))
         fx_mine, fx_theirs = self._apply_effects(player, card, hit)
         mine += fx_mine
         theirs += fx_theirs
@@ -544,8 +556,10 @@ class Match:
         for i, events in enumerate((events0, events1)):
             state = self.view(i)
             state["events"] = list(events) + self.notes[i]
+            state["casts"] = self.casts[i]
             out.append((i, state))
         self.notes = [[], []]
+        self.casts = [[], []]
         return out
 
     def _states_for(self, actor, mine, theirs):

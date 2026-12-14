@@ -102,9 +102,11 @@ class Room:
         if self.spectators and any(m.get("type") == "state" for _, m in outbox):
             events = next((m.get("events", []) for p, m in outbox
                            if m.get("type") == "state" and (actor is None or p == actor)), [])
+            casts = next((m.get("casts", []) for p, m in outbox
+                          if m.get("type") == "state" and p == actor), [])
             if actor is not None:
                 events = [f"Bot {actor + 1}: {e}" for e in events]
-            view = self.session.spectator_view(events)
+            view = self.session.spectator_view(events, casts)
             for ws in list(self.spectators):
                 await send(ws, view)
 

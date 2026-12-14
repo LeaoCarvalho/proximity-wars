@@ -871,7 +871,7 @@ class AttackEditor:
             w.draw(surface)
         if not self.dev:
             text(surface, "Read-only: start the game with --dev to create or edit attacks.", (fx + 130, 312), 15, WARN)
-        self._draw_card_preview(surface, pygame.Rect(fx + 452, 86, 160, 110))
+        self._draw_card_preview(surface, pygame.Rect(fx + 470, 50, 128, 160))
 
         # Preview: Player 1 on tile 3 casting toward the right.
         text(surface, "Preview (Player 1 on tile 3 casting at Player 2's side):", (fx, 360), 16, MUTED)
